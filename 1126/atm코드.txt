@@ -1,0 +1,312 @@
+.386
+.model flat, stdcall
+option casemap:none
+
+includelib kernel32.lib
+
+; Windows API 선언
+GetStdHandle PROTO STDCALL :DWORD
+ReadConsoleA PROTO STDCALL :DWORD, :DWORD, :DWORD, :DWORD, :DWORD
+WriteConsoleA PROTO STDCALL :DWORD, :DWORD, :DWORD, :DWORD, :DWORD
+ExitProcess PROTO STDCALL :DWORD
+
+STD_INPUT_HANDLE  EQU -10
+STD_OUTPUT_HANDLE EQU -11
+
+; 한 줄 문자열 출력 매크로
+PRINT MACRO textLabel
+    invoke WriteConsoleA, hOut, ADDR textLabel, SIZEOF textLabel - 1, ADDR written, 0
+ENDM
+
+.data
+
+; 콘솔 핸들
+hIn       DWORD ?
+hOut      DWORD ?
+
+; 입출력 변수
+inputBuf  BYTE 32 DUP(0)
+charsRead DWORD ?
+written   DWORD ?
+
+; ATM 데이터
+balance DWORD 10000
+choice  DWORD ?
+amount  DWORD ?
+
+; 숫자 출력 버퍼
+numBuffer BYTE 12 DUP(0)
+
+; 메뉴 (멀티라인이므로 실제 바이트 길이를 별도 계산)
+menu BYTE 13,10
+     BYTE "========== ATM SYSTEM ==========",13,10
+     BYTE "1. 잔액 조회",13,10
+     BYTE "2. 입금",13,10
+     BYTE "3. 출금",13,10
+     BYTE "4. 종료",13,10
+     BYTE "메뉴 선택: ",0
+menuLen EQU $ - menu - 1
+
+; 메시지
+msgBalance BYTE 13,10,"현재 잔액: ",0
+msgWon BYTE " 원",13,10,0
+
+msgDeposit BYTE 13,10,"입금할 금액: ",0
+msgWithdraw BYTE 13,10,"출금할 금액: ",0
+
+msgSuccess BYTE "거래가 완료되었습니다!",13,10,0
+msgInvalid BYTE "잘못된 금액입니다!",13,10,0
+msgInsufficient BYTE "잔액이 부족합니다!",13,10,0
+msgWrong BYTE "잘못된 메뉴 번호입니다!",13,10,0
+msgExit BYTE 13,10,"ATM 프로그램을 종료합니다.",13,10,0
+
+.code
+
+PUBLIC start
+
+; =====================================
+; 프로그램 시작
+; =====================================
+
+start:
+
+    ; 표준 입력 핸들
+    invoke GetStdHandle, STD_INPUT_HANDLE
+    mov hIn, eax
+
+    ; 표준 출력 핸들
+    invoke GetStdHandle, STD_OUTPUT_HANDLE
+    mov hOut, eax
+
+
+; =====================================
+; 메인 메뉴
+; =====================================
+
+MAIN_LOOP:
+
+    invoke WriteConsoleA, hOut, ADDR menu, menuLen, ADDR written, 0
+
+    call ReadNumber
+    mov choice, eax
+
+    cmp choice, 1
+    je CHECK_BALANCE
+
+    cmp choice, 2
+    je DEPOSIT
+
+    cmp choice, 3
+    je WITHDRAW
+
+    cmp choice, 4
+    je EXIT_PROGRAM
+
+    jmp WRONG_MENU
+
+
+; =====================================
+; 1. 잔액 조회
+; =====================================
+
+CHECK_BALANCE:
+
+    PRINT msgBalance
+
+    mov eax, balance
+    call PrintNumber
+
+    PRINT msgWon
+
+    jmp MAIN_LOOP
+
+
+; =====================================
+; 2. 입금
+; =====================================
+
+DEPOSIT:
+
+    PRINT msgDeposit
+
+    call ReadNumber
+    mov amount, eax
+
+    cmp amount, 0
+    je INVALID_AMOUNT
+
+    ; 잔액 오버플로 검사
+    mov eax, balance
+    add eax, amount
+    jc INVALID_AMOUNT
+
+    mov balance, eax
+
+    PRINT msgSuccess
+
+    jmp MAIN_LOOP
+
+
+; =====================================
+; 3. 출금
+; =====================================
+
+WITHDRAW:
+
+    PRINT msgWithdraw
+
+    call ReadNumber
+    mov amount, eax
+
+    cmp amount, 0
+    je INVALID_AMOUNT
+
+    ; 잔액 확인 (부호 없는 비교 jb 사용)
+    mov eax, balance
+    cmp eax, amount
+    jb INSUFFICIENT_BALANCE
+
+    ; 출금 처리
+    sub eax, amount
+    mov balance, eax
+
+    PRINT msgSuccess
+
+    jmp MAIN_LOOP
+
+
+; =====================================
+; 잘못된 금액
+; =====================================
+
+INVALID_AMOUNT:
+
+    PRINT msgInvalid
+
+    jmp MAIN_LOOP
+
+
+; =====================================
+; 잔액 부족
+; =====================================
+
+INSUFFICIENT_BALANCE:
+
+    PRINT msgInsufficient
+
+    jmp MAIN_LOOP
+
+
+; =====================================
+; 잘못된 메뉴
+; =====================================
+
+WRONG_MENU:
+
+    PRINT msgWrong
+
+    jmp MAIN_LOOP
+
+
+; =====================================
+; 4. 프로그램 종료
+; =====================================
+
+EXIT_PROGRAM:
+
+    PRINT msgExit
+
+    invoke ExitProcess, 0
+
+
+; =====================================
+; 숫자 입력 함수
+; =====================================
+
+ReadNumber:
+
+    invoke ReadConsoleA, hIn, ADDR inputBuf, 32, ADDR charsRead, 0
+
+    xor eax, eax
+    mov esi, OFFSET inputBuf
+    mov ecx, charsRead
+
+READ_LOOP:
+
+    cmp ecx, 0
+    je READ_DONE
+
+    movzx edx, BYTE PTR [esi]
+
+    inc esi
+    dec ecx
+
+    cmp dl, 13
+    je READ_DONE
+
+    cmp dl, 10
+    je READ_DONE
+
+    cmp dl, '0'
+    jb READ_DONE
+
+    cmp dl, '9'
+    ja READ_DONE
+
+    ; 숫자 변환
+    imul eax, 10
+
+    sub edx, '0'
+    add eax, edx
+
+    jmp READ_LOOP
+
+READ_DONE:
+
+    ret
+
+
+; =====================================
+; 숫자 출력 함수
+; =====================================
+
+PrintNumber:
+
+    mov ebx, 10
+    lea edi, numBuffer + 11
+    xor ecx, ecx
+
+    cmp eax, 0
+    jne CONVERT_NUMBER
+
+    dec edi
+    mov BYTE PTR [edi], '0'
+    mov ecx, 1
+
+    jmp PRINT_NUMBER_RESULT
+
+
+CONVERT_NUMBER:
+
+    xor edx, edx
+    div ebx
+
+    add dl, '0'
+
+    dec edi
+    mov BYTE PTR [edi], dl
+
+    inc ecx
+
+    cmp eax, 0
+    jne CONVERT_NUMBER
+
+
+PRINT_NUMBER_RESULT:
+
+    invoke WriteConsoleA, hOut, edi, ecx, ADDR written, 0
+
+    ret
+
+
+END start
